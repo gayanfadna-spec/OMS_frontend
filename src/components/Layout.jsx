@@ -91,7 +91,12 @@ const Layout = () => {
 
     if (user?.role === 'Admin' || user?.role === 'Super Admin') {
         navItems.push(
-            { label: user.role === 'Super Admin' ? 'Users' : 'Agents', path: '/agents/new', icon: UserPlus },
+            { label: user.role === 'Super Admin' ? 'Users' : 'Agents', path: '/agents/new', icon: UserPlus }
+        );
+    }
+
+    if (user?.role === 'Super Admin') {
+        navItems.push(
             { label: 'Actions', path: '/actions', icon: History }
         );
     }

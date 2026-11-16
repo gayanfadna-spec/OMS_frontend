@@ -1,4 +1,5 @@
 import { useState, useEffect, useContext } from 'react';
+import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import AuthContext from '../context/AuthContext';
 import {
@@ -20,6 +21,7 @@ import {
 
 const Actions = () => {
     const { user } = useContext(AuthContext);
+    const navigate = useNavigate();
     const [actions, setActions] = useState([]);
     const [stats, setStats] = useState({ totalDeleted: 0, todayDeleted: 0, totalDeletedValue: 0 });
     const [loading, setLoading] = useState(true);
@@ -65,15 +67,18 @@ const Actions = () => {
     };
 
     useEffect(() => {
-        fetchStats();
-    }, []);
+        if (user && user.role === 'Super Admin') {
+            fetchStats();
+        }
+    }, [user]);
 
     useEffect(() => {
+        if (user && user.role !== 'Super Admin') return;
         const timer = setTimeout(() => {
             fetchActions(1);
         }, 350);
         return () => clearTimeout(timer);
-    }, [searchTerm, startDate, endDate]);
+    }, [searchTerm, startDate, endDate, user]);
 
     const handleSetDatePreset = (preset) => {
         const now = new Date();
@@ -150,6 +155,41 @@ const Actions = () => {
         link.download = `order-deletions-audit-${new Date().toISOString().slice(0, 10)}.csv`;
         link.click();
     };
+
+    if (user && user.role !== 'Super Admin') {
+        return (
+            <div className="container" style={{ textAlign: 'center', padding: '4rem 1rem' }}>
+                <div style={{
+                    maxWidth: '450px',
+                    margin: '0 auto',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--glass-border)',
+                    borderRadius: '1rem',
+                    padding: '2.5rem 2rem'
+                }}>
+                    <div style={{
+                        width: '56px', height: '56px', borderRadius: '50%',
+                        background: 'rgba(239, 68, 68, 0.15)', color: '#ef4444',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center',
+                        margin: '0 auto 1.25rem'
+                    }}>
+                        <AlertTriangle size={28} />
+                    </div>
+                    <h2 style={{ margin: '0 0 0.5rem', fontSize: '1.4rem' }}>Access Denied</h2>
+                    <p style={{ color: 'var(--text-dim)', fontSize: '0.9rem', marginBottom: '1.5rem' }}>
+                        The Actions & Audit Log section is restricted exclusively to <strong>Super Admin</strong>.
+                    </p>
+                    <button
+                        onClick={() => navigate('/dashboard')}
+                        className="btn btn-primary"
+                        style={{ width: '100%' }}
+                    >
+                        Back to Dashboard
+                    </button>
+                </div>
+            </div>
+        );
+    }
 
     return (
         <div className="container" style={{ paddingBottom: '3rem' }}>
