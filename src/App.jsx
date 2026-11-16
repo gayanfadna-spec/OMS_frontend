@@ -13,6 +13,7 @@ import Customers from './pages/Customers';
 import Products from './pages/Products';
 import CreateAgent from './pages/CreateAgent';
 import Reports from './pages/Reports';
+import Actions from './pages/Actions';
 
 const ProtectedRoute = ({ children }) => {
   const { user, loading } = useContext(AuthContext);
@@ -47,6 +48,7 @@ function App() {
         <Route path="agents/new" element={<CreateAgent />} />
         <Route path="products" element={<Products />} />
         <Route path="reports" element={<Reports />} />
+        <Route path="actions" element={<Actions />} />
       </Route>
     </Routes>
     </>

@@ -15,7 +15,8 @@ import {
     UserPlus,
     AlertTriangle,
     Moon,
-    Sun
+    Sun,
+    History
 } from 'lucide-react';
 
 const Layout = () => {
@@ -90,7 +91,8 @@ const Layout = () => {
 
     if (user?.role === 'Admin' || user?.role === 'Super Admin') {
         navItems.push(
-            { label: user.role === 'Super Admin' ? 'Users' : 'Agents', path: '/agents/new', icon: UserPlus }
+            { label: user.role === 'Super Admin' ? 'Users' : 'Agents', path: '/agents/new', icon: UserPlus },
+            { label: 'Actions', path: '/actions', icon: History }
         );
     }
 

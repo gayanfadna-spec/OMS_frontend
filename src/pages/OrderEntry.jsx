@@ -1,6 +1,6 @@
 import { useState, useEffect, useContext } from 'react';
 import api from '../api/axios';
-import { Search, Plus, Trash2, Save } from 'lucide-react';
+import { Search, Plus, Trash2, Save, Clock, Copy, Package } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 const OrderEntry = () => {
@@ -9,6 +9,7 @@ const OrderEntry = () => {
     const [phone, setPhone] = useState('');
     const [customer, setCustomer] = useState(null);
     const [isNewCustomer, setIsNewCustomer] = useState(false);
+    const [historySearchTerm, setHistorySearchTerm] = useState('');
 
     // New Customer Form State
     const [customerForm, setCustomerForm] = useState({
@@ -207,6 +208,38 @@ const OrderEntry = () => {
         }
     };
 
+    const handleCopyPreviousOrderItems = (prevOrder) => {
+        if (!prevOrder.items || prevOrder.items.length === 0) return;
+        const mapped = prevOrder.items.map(it => {
+            const prodId = it.product?._id || it.product;
+            return {
+                product: prodId,
+                productName: it.productName || it.product?.name || 'Unknown',
+                quantity: it.quantity || 1,
+                price: it.price || 0
+            };
+        });
+        setItems(mapped);
+        if (prevOrder.paymentStatus) setPaymentMethod(prevOrder.paymentStatus);
+        if (prevOrder.remark) {
+            setRemark(`Re-order from #${prevOrder._id.slice(-6).toUpperCase()}: ${prevOrder.remark}`);
+        }
+    };
+
+    const filteredHistory = (customer?.orderHistory || []).filter(prev => {
+        if (!historySearchTerm.trim()) return true;
+        const q = historySearchTerm.toLowerCase().trim();
+        const cleanQ = q.replace(/^#/, '');
+
+        if (prev._id && (prev._id.toLowerCase().includes(q) || prev._id.toLowerCase().includes(cleanQ))) return true;
+        if (prev.remark && prev.remark.toLowerCase().includes(q)) return true;
+        if (prev.status && prev.status.toLowerCase().includes(q)) return true;
+        if (prev.paymentStatus && prev.paymentStatus.toLowerCase().includes(q)) return true;
+        if (prev.items && prev.items.some(it => (it.productName || '').toLowerCase().includes(q))) return true;
+        if (String(prev.finalAmount).includes(q)) return true;
+        return false;
+    });
+
     const handleSubmit = async () => {
         setLoading(true);
         setError('');
@@ -382,6 +415,119 @@ const OrderEntry = () => {
                         </div>
                     )}
                 </div>
+
+                {/* Previous Orders Placed by Customer */}
+                {customer && customer.orderHistory && customer.orderHistory.length > 0 && (
+                    <div className="card glass" style={{ borderLeft: '4px solid var(--primary)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
+                            <div>
+                                <h2 style={{ fontSize: '1.25rem', margin: 0, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <Clock size={20} style={{ color: 'var(--primary)' }} />
+                                    Previous Orders Placed by Customer ({customer.orderHistory.length})
+                                </h2>
+                                <p style={{ margin: '0.25rem 0 0', fontSize: '0.85rem', color: 'var(--text-dim)' }}>
+                                    Previous order history for this customer. Click <strong>"Copy Items"</strong> to quickly load items into current order.
+                                </p>
+                            </div>
+                            {customer.orderHistory.length > 1 && (
+                                <div style={{ position: 'relative' }}>
+                                    <Search size={14} style={{ position: 'absolute', left: '0.75rem', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-dim)' }} />
+                                    <input
+                                        type="text"
+                                        className="input-field"
+                                        placeholder="Search previous orders..."
+                                        value={historySearchTerm}
+                                        onChange={(e) => setHistorySearchTerm(e.target.value)}
+                                        style={{ paddingLeft: '2rem', fontSize: '0.85rem', width: '220px', padding: '0.4rem 0.75rem 0.4rem 2rem' }}
+                                    />
+                                </div>
+                            )}
+                        </div>
+
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', maxHeight: '350px', overflowY: 'auto' }}>
+                            {filteredHistory.length === 0 ? (
+                                <div style={{ textAlign: 'center', color: 'var(--text-dim)', padding: '1rem' }}>
+                                    No previous orders matching "{historySearchTerm}"
+                                </div>
+                            ) : (
+                                filteredHistory.map(prev => (
+                                    <div
+                                        key={prev._id}
+                                        style={{
+                                            padding: '0.85rem 1rem',
+                                            borderRadius: '0.5rem',
+                                            background: 'rgba(255, 255, 255, 0.03)',
+                                            border: '1px solid var(--glass-border)',
+                                            display: 'flex',
+                                            justifyContent: 'space-between',
+                                            alignItems: 'center',
+                                            flexWrap: 'wrap',
+                                            gap: '0.75rem'
+                                        }}
+                                    >
+                                        <div style={{ flex: '1 1 320px' }}>
+                                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem', flexWrap: 'wrap' }}>
+                                                <span style={{ fontFamily: 'monospace', fontWeight: 'bold', color: 'var(--primary)', fontSize: '0.85rem' }}>
+                                                    #{prev._id.slice(-6).toUpperCase()}
+                                                </span>
+                                                <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                                                    {new Date(prev.createdAt).toLocaleDateString()} at {new Date(prev.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                </span>
+                                                <span style={{
+                                                    fontSize: '0.7rem',
+                                                    padding: '0.1rem 0.45rem',
+                                                    borderRadius: '9999px',
+                                                    fontWeight: 600,
+                                                    background: prev.status === 'Dispatched' ? 'rgba(74, 222, 128, 0.15)' : prev.status === 'Returned' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(234, 179, 8, 0.15)',
+                                                    color: prev.status === 'Dispatched' ? '#4ade80' : prev.status === 'Returned' ? '#ef4444' : '#eab308'
+                                                }}>
+                                                    {prev.status || 'Pending'}
+                                                </span>
+                                                {prev.agent?.name && (
+                                                    <span style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                                                        Agent: {prev.agent.name}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <div style={{ fontSize: '0.85rem', color: 'var(--text-main)', marginBottom: '0.25rem' }}>
+                                                {prev.items?.map((it, idx) => (
+                                                    <span key={idx} style={{ marginRight: '0.75rem', display: 'inline-block' }}>
+                                                        <strong>{it.quantity}x</strong> {it.productName}
+                                                    </span>
+                                                ))}
+                                            </div>
+                                            {prev.remark && (
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)', fontStyle: 'italic' }}>
+                                                    Remark: {prev.remark}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        <div style={{ display: 'flex', alignItems: 'center', gap: '1rem' }}>
+                                            <div style={{ textAlign: 'right' }}>
+                                                <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
+                                                    Rs. {Number(prev.finalAmount || 0).toFixed(2)}
+                                                </div>
+                                                <div style={{ fontSize: '0.75rem', color: 'var(--text-dim)' }}>
+                                                    {prev.paymentStatus || 'COD'}
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => handleCopyPreviousOrderItems(prev)}
+                                                className="btn btn-primary"
+                                                style={{ padding: '0.4rem 0.85rem', fontSize: '0.8rem', display: 'flex', alignItems: 'center', gap: '0.35rem' }}
+                                                title="Load these items into current order"
+                                            >
+                                                <Copy size={14} /> Copy Items
+                                            </button>
+                                        </div>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                )}
 
                 {/* Order Items Section */}
                 <div className="card glass">

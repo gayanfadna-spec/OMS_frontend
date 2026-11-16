@@ -1,4 +1,4 @@
-import { useState, useEffect, useContext } from 'react';
+import { useState, useEffect, useContext, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import AuthContext from '../context/AuthContext';
@@ -18,20 +18,35 @@ const Orders = () => {
     const [agentFilter, setAgentFilter] = useState('');
     const [markFilter, setMarkFilter] = useState('ALL');
     const [statusFilter, setStatusFilter] = useState('ALL');
+    const [startDate, setStartDate] = useState('');
+    const [endDate, setEndDate] = useState('');
+    const [activeDatePreset, setActiveDatePreset] = useState('ALL');
     const [selectedCustomer, setSelectedCustomer] = useState(null);
     const [selectedOrder, setSelectedOrder] = useState(null);
     const [copiedId, setCopiedId] = useState(false);
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
     const [selectedOrderIds, setSelectedOrderIds] = useState([]);
-    const LIMIT = 50;
+    const LIMIT = 150;
 
-    const fetchOrders = async (pageNumber = 1, append = false) => {
+    const isFirstRender = useRef(true);
+
+    const fetchOrders = async (pageNumber = 1, append = false, search = searchTerm, start = startDate, end = endDate) => {
         try {
             if (append) setLoadingMore(true);
-            else setLoading(true);
+            else if (!append && pageNumber === 1 && !search) setLoading(true);
 
-            const { data } = await api.get(`/orders?page=${pageNumber}&limit=${LIMIT}`);
+            let url = `/orders?page=${pageNumber}&limit=${LIMIT}`;
+            if (search && search.trim()) {
+                url += `&search=${encodeURIComponent(search.trim())}`;
+            }
+            if (start && end) {
+                const endDateTime = new Date(end);
+                endDateTime.setHours(23, 59, 59, 999);
+                url += `&startDate=${encodeURIComponent(new Date(start).toISOString())}&endDate=${encodeURIComponent(endDateTime.toISOString())}`;
+            }
+
+            const { data } = await api.get(url);
             
             if (append) {
                 setOrders(prev => [...prev, ...data]);
@@ -53,17 +68,59 @@ const Orders = () => {
     };
 
     useEffect(() => {
-        fetchOrders(1, false);
-    }, []);
+        if (isFirstRender.current) {
+            isFirstRender.current = false;
+            fetchOrders(1, false, '', '', '');
+            return;
+        }
+
+        const timer = setTimeout(() => {
+            setPage(1);
+            fetchOrders(1, false, searchTerm, startDate, endDate);
+        }, 350);
+
+        return () => clearTimeout(timer);
+    }, [searchTerm, startDate, endDate]);
 
     useEffect(() => {
         setSelectedOrderIds([]);
-    }, [searchTerm]);
+    }, [searchTerm, startDate, endDate]);
+
+    const handleSetDatePreset = (preset) => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const formatDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+        setActiveDatePreset(preset);
+        if (preset === 'ALL') {
+            setStartDate('');
+            setEndDate('');
+        } else if (preset === 'TODAY') {
+            const todayStr = formatDate(now);
+            setStartDate(todayStr);
+            setEndDate(todayStr);
+        } else if (preset === 'YESTERDAY') {
+            const yesterday = new Date(now);
+            yesterday.setDate(yesterday.getDate() - 1);
+            const yestStr = formatDate(yesterday);
+            setStartDate(yestStr);
+            setEndDate(yestStr);
+        } else if (preset === 'LAST_7_DAYS') {
+            const weekAgo = new Date(now);
+            weekAgo.setDate(weekAgo.getDate() - 7);
+            setStartDate(formatDate(weekAgo));
+            setEndDate(formatDate(now));
+        } else if (preset === 'THIS_MONTH') {
+            const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
+            setStartDate(formatDate(firstDay));
+            setEndDate(formatDate(now));
+        }
+    };
 
     const handleLoadMore = () => {
         const nextPage = page + 1;
         setPage(nextPage);
-        fetchOrders(nextPage, true);
+        fetchOrders(nextPage, true, searchTerm, startDate, endDate);
     };
 
     const getStatusColor = (status) => {
@@ -89,15 +146,112 @@ const Orders = () => {
     const freeIssueCount = orders.filter(o => o.isFreeIssue).length;
     const exchangeCount = orders.filter(o => o.isExchange).length;
 
+    const matchOrderWithSearch = (order, term) => {
+        if (!term || !term.trim()) return true;
+        const q = term.toLowerCase().trim();
+        const cleanQ = q.replace(/^#/, '').trim();
+        const digitsOnly = q.replace(/\D/g, '');
+
+        // 1. Order ID / Short code (e.g. 6a4486..., a92cdf, #A92CDF)
+        if (order._id) {
+            const idLower = order._id.toLowerCase();
+            if (idLower.includes(q) || (cleanQ && idLower.includes(cleanQ))) return true;
+        }
+
+        // 2. Remarks / Order code / Tracking code (e.g. #1001, 1001, WEB-1234)
+        if (order.remark) {
+            const remarkLower = order.remark.toLowerCase();
+            if (remarkLower.includes(q) || (cleanQ && remarkLower.includes(cleanQ))) return true;
+        }
+        if (order.additionalRemark) {
+            const addRemarkLower = order.additionalRemark.toLowerCase();
+            if (addRemarkLower.includes(q) || (cleanQ && addRemarkLower.includes(cleanQ))) return true;
+        }
+
+        // 3. Customer details: Name, Phone (with/without formatting), Address, City, Country, Email
+        const cust = order.customer;
+        if (cust) {
+            // Customer Name
+            if (cust.name && cust.name.toLowerCase().includes(q)) return true;
+
+            // Customer Phone (supports exact match, digits-only match, and without leading zero)
+            if (cust.phone) {
+                const phoneStr = cust.phone.toLowerCase();
+                const phoneDigits = cust.phone.replace(/\D/g, '');
+                if (phoneStr.includes(q)) return true;
+                if (digitsOnly && digitsOnly.length >= 4 && phoneDigits.includes(digitsOnly)) return true;
+                if (digitsOnly && digitsOnly.startsWith('0') && phoneDigits.includes(digitsOnly.slice(1))) return true;
+            }
+            if (cust.phone2) {
+                const phone2Str = cust.phone2.toLowerCase();
+                const phone2Digits = cust.phone2.replace(/\D/g, '');
+                if (phone2Str.includes(q)) return true;
+                if (digitsOnly && digitsOnly.length >= 4 && phone2Digits.includes(digitsOnly)) return true;
+                if (digitsOnly && digitsOnly.startsWith('0') && phone2Digits.includes(digitsOnly.slice(1))) return true;
+            }
+
+            // Customer Address & City & Country
+            const fullAddress = `${cust.address || ''} ${cust.city || ''} ${cust.country || ''}`.toLowerCase();
+            if (fullAddress.includes(q)) return true;
+
+            // Multi-word matching (e.g. "Kandy Road", "Colombo 7", "Kapuge Colombo")
+            const terms = q.split(/\s+/).filter(Boolean);
+            if (terms.length > 1) {
+                const customerContext = `${cust.name || ''} ${fullAddress}`.toLowerCase();
+                if (terms.every(t => customerContext.includes(t))) return true;
+            }
+
+            if (cust.email && cust.email.toLowerCase().includes(q)) return true;
+        }
+
+        // 4. Agent details
+        if (order.agent?.name && order.agent.name.toLowerCase().includes(q)) return true;
+
+        // 5. Items (product name, product ID, quantity, price)
+        if (order.items && Array.isArray(order.items)) {
+            for (const item of order.items) {
+                if (item.productName && item.productName.toLowerCase().includes(q)) return true;
+                if (item.product && String(item.product).toLowerCase().includes(q)) return true;
+                if (String(item.quantity).includes(q)) return true;
+                if (String(item.price).includes(q)) return true;
+            }
+        }
+
+        // 6. Status and Payment Status
+        if (order.status && order.status.toLowerCase().includes(q)) return true;
+        if (order.paymentStatus && order.paymentStatus.toLowerCase().includes(q)) return true;
+
+        // 7. Type flags (Free Issue / Exchange)
+        if (order.isFreeIssue && ('free issue'.includes(q) || 'free'.includes(q))) return true;
+        if (order.isExchange && 'exchange'.includes(q)) return true;
+
+        // 8. Amounts (final amount, total, discount, delivery charge)
+        if (order.finalAmount !== undefined && String(order.finalAmount).includes(q)) return true;
+        if (order.totalAmount !== undefined && String(order.totalAmount).includes(q)) return true;
+        if (order.discountAmount !== undefined && String(order.discountAmount).includes(q)) return true;
+        if (order.deliveryCharge !== undefined && String(order.deliveryCharge).includes(q)) return true;
+
+        // 9. Created date / formatted date
+        if (order.createdAt) {
+            const d = new Date(order.createdAt);
+            const iso = d.toISOString().toLowerCase();
+            const localeStr = d.toLocaleString().toLowerCase();
+            const dateStr = d.toLocaleDateString().toLowerCase();
+            if (iso.includes(q) || localeStr.includes(q) || dateStr.includes(q)) return true;
+        }
+
+        // 10. Edited by history
+        if (order.editedBy && Array.isArray(order.editedBy)) {
+            for (const edit of order.editedBy) {
+                if (edit.agent?.name && edit.agent.name.toLowerCase().includes(q)) return true;
+            }
+        }
+
+        return false;
+    };
+
     const filteredOrders = orders.filter(order => {
-        const matchesSearch = (order.customer?.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.customer?.phone || '').includes(searchTerm) ||
-            order._id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.remark || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.paymentStatus || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-            (order.isFreeIssue && 'free issue'.includes(searchTerm.toLowerCase())) ||
-            (order.isExchange && 'exchange'.includes(searchTerm.toLowerCase()));
-            
+        const matchesSearch = matchOrderWithSearch(order, searchTerm);
         const matchesAgent = agentFilter ? order.agent?.name === agentFilter : true;
         
         const matchesMark = markFilter === 'ALL'
@@ -257,11 +411,34 @@ const Orders = () => {
                             <input
                                 type="text"
                                 className="input-field"
-                                placeholder="Search orders..."
-                                style={{ paddingLeft: '2.5rem', width: '350px' }}
+                                placeholder="Search anything (Name, Phone, Item, Address, Remark, ID, Amount, Status)..."
+                                style={{ paddingLeft: '2.5rem', paddingRight: searchTerm ? '2.5rem' : '1rem', width: '380px' }}
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                             />
+                            {searchTerm && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSearchTerm('')}
+                                    style={{
+                                        position: 'absolute',
+                                        right: '0.75rem',
+                                        top: '50%',
+                                        transform: 'translateY(-50%)',
+                                        background: 'transparent',
+                                        border: 'none',
+                                        color: 'var(--text-dim)',
+                                        cursor: 'pointer',
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        padding: '0.25rem'
+                                    }}
+                                    title="Clear search"
+                                >
+                                    <XCircle size={16} />
+                                </button>
+                            )}
                         </div>
                     </div>
                     {isAdmin && (
@@ -285,6 +462,90 @@ const Orders = () => {
                             style={{ background: 'var(--danger)', color: 'white', display: 'flex', alignItems: 'center', gap: '0.5rem' }}
                         >
                             <Trash2 size={18} /> Delete Selected ({selectedOrderIds.length})
+                        </button>
+                    )}
+                </div>
+            </div>
+
+            {/* Date Range Toolbar for Previously Placed Orders */}
+            <div style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                marginBottom: '0.75rem',
+                padding: '0.6rem 1rem',
+                background: 'var(--bg-card)',
+                borderRadius: '0.75rem',
+                border: '1px solid var(--glass-border)'
+            }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-dim)', display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                        <Calendar size={14} /> Placed Date:
+                    </span>
+                    {[
+                        { label: 'All Time', id: 'ALL' },
+                        { label: 'Today', id: 'TODAY' },
+                        { label: 'Yesterday', id: 'YESTERDAY' },
+                        { label: 'Last 7 Days', id: 'LAST_7_DAYS' },
+                        { label: 'This Month', id: 'THIS_MONTH' }
+                    ].map(p => {
+                        const isActive = (!startDate && !endDate && p.id === 'ALL') || activeDatePreset === p.id;
+                        return (
+                            <button
+                                key={p.id}
+                                onClick={() => handleSetDatePreset(p.id)}
+                                style={{
+                                    padding: '0.3rem 0.75rem',
+                                    borderRadius: '9999px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 600,
+                                    cursor: 'pointer',
+                                    background: isActive ? 'var(--primary)' : 'transparent',
+                                    color: isActive ? '#fff' : 'var(--text-dim)',
+                                    border: isActive ? 'none' : '1px solid var(--glass-border)',
+                                    transition: 'all 0.2s'
+                                }}
+                            >
+                                {p.label}
+                            </button>
+                        );
+                    })}
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <input
+                        type="date"
+                        className="input-field"
+                        value={startDate}
+                        onChange={(e) => { setStartDate(e.target.value); setActiveDatePreset(''); }}
+                        style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem', width: 'auto' }}
+                        title="From Date"
+                    />
+                    <span style={{ color: 'var(--text-dim)', fontSize: '0.8rem' }}>to</span>
+                    <input
+                        type="date"
+                        className="input-field"
+                        value={endDate}
+                        onChange={(e) => { setEndDate(e.target.value); setActiveDatePreset(''); }}
+                        style={{ padding: '0.3rem 0.6rem', fontSize: '0.8rem', width: 'auto' }}
+                        title="To Date"
+                    />
+                    {(startDate || endDate) && (
+                        <button
+                            onClick={() => handleSetDatePreset('ALL')}
+                            style={{
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'var(--danger)',
+                                cursor: 'pointer',
+                                fontSize: '0.75rem',
+                                padding: '0.25rem 0.5rem'
+                            }}
+                            title="Clear date filter"
+                        >
+                            Reset
                         </button>
                     )}
                 </div>
@@ -694,28 +955,39 @@ const Orders = () => {
                 </div>
             </div>
 
-            {hasMore && (
-                <div style={{ display: 'flex', justifyContent: 'center', marginTop: '2rem', marginBottom: '2rem' }}>
+            {/* Load More & Status Toolbar */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '0.75rem', marginTop: '2rem', marginBottom: '2.5rem' }}>
+                <div style={{ fontSize: '0.85rem', color: 'var(--text-dim)' }}>
+                    Showing <strong>{filteredOrders.length}</strong> orders {searchTerm && `matching "${searchTerm}"`} (Total loaded from database: {orders.length})
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center' }}>
                     <button
                         onClick={handleLoadMore}
                         className="btn btn-primary"
                         disabled={loadingMore}
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 2rem' }}
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', padding: '0.75rem 2rem', fontSize: '0.9rem' }}
                     >
                         {loadingMore ? (
                             <>
                                 <Clock className="animate-spin" size={18} />
-                                Loading...
+                                Loading More Orders...
                             </>
                         ) : (
                             <>
                                 <ChevronDown size={18} />
-                                Load More Orders
+                                Load More Orders (Next {LIMIT})
                             </>
                         )}
                     </button>
+
+                    {!hasMore && (
+                        <span style={{ fontSize: '0.8rem', color: 'var(--text-dim)' }}>
+                            (End of current batch reached)
+                        </span>
+                    )}
                 </div>
-            )}
+            </div>
 
             {/* Customer Details Modal */}
             {selectedCustomer && (
@@ -800,13 +1072,25 @@ const Orders = () => {
                             </div>
                         </div>
 
-                        <button
-                            className="btn btn-primary"
-                            style={{ width: '100%', marginTop: '2rem' }}
-                            onClick={() => setSelectedCustomer(null)}
-                        >
-                            Close Details
-                        </button>
+                        <div style={{ display: 'flex', gap: '0.75rem', marginTop: '1.5rem' }}>
+                            <button
+                                className="btn btn-primary"
+                                style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.4rem' }}
+                                onClick={() => {
+                                    setSearchTerm(selectedCustomer.phone);
+                                    setSelectedCustomer(null);
+                                }}
+                            >
+                                <Search size={16} /> Search Orders for this Customer
+                            </button>
+                            <button
+                                className="btn"
+                                style={{ background: 'rgba(255,255,255,0.1)', color: 'var(--text-main)', padding: '0.5rem 1rem' }}
+                                onClick={() => setSelectedCustomer(null)}
+                            >
+                                Close
+                            </button>
+                        </div>
                     </div>
                 </div>
             )}
